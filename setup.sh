@@ -7,7 +7,7 @@ lsblk -o NAME,SIZE,FSTYPE,LABEL,UUID,MOUNTPOINTS
 read -rp "UUID of a trusted ext4 data partition: " uuid
 [[ $uuid =~ ^[a-f0-9]{8}(-[a-f0-9]{4}){3}-[a-f0-9]{12}$ ]] || die "Invalid UUID."
 disk=/dev/disk/by-uuid/$uuid
-mp=/mnt/sharemydrive
+mp=/mnt/homelab-drive
 cfg=/etc/samba/smb.conf
 [[ -b $disk && $(blkid -s TYPE -o value "$disk") == ext4 ]] || die "ext4 drive missing."
 iface=$(ip -4 route show default | awk 'NR==1{print $5}')
@@ -33,7 +33,7 @@ fi
 entry="UUID=$uuid $mp ext4 defaults,nofail,nodev,nosuid,x-systemd.device-timeout=10s 0 2"
 if ! grep -Fxq "$entry" /etc/fstab; then
  if grep -Eq "$uuid|[[:space:]]$mp[[:space:]]" /etc/fstab; then die "Conflicting fstab entry."; fi
- cp -a /etc/fstab "/etc/fstab.before-sharemydrive-$(date +%s)"
+ cp -a /etc/fstab "/etc/fstab.before-homelab-drive-$(date +%s)"
  printf '\n%s\n' "$entry" >> /etc/fstab
  systemctl daemon-reload
 fi
@@ -43,32 +43,32 @@ if ! command -v smbd >/dev/null || ! command -v setfacl >/dev/null; then
  apt-get update
  apt-get install -y samba acl
 fi
-if ! id smdshare &>/dev/null; then
- useradd -c ShareMyDrive --system --user-group --no-create-home --shell /usr/sbin/nologin smdshare
+if ! id homelabshare &>/dev/null; then
+ useradd -c homelab-drive --system --user-group --no-create-home --shell /usr/sbin/nologin homelabshare
 fi
-[[ $(getent passwd smdshare | cut -d: -f5,7) == ShareMyDrive:/usr/sbin/nologin ]] || die "Account name in use."
+[[ $(getent passwd homelabshare | cut -d: -f5,7) == homelab-drive:/usr/sbin/nologin ]] || die "Account name in use."
 folder=$mp/Shared
 [[ ! -L $folder ]] || die "Unexpected symlink."
 if [[ ! -e $folder ]]; then
- install -d -m 0700 -o smdshare -g smdshare "$folder"
+ install -d -m 0700 -o homelabshare -g homelabshare "$folder"
 fi
-[[ ! -L $folder && $(stat -c %U "$folder") == smdshare ]] || die "Existing Shared folder left untouched. Check ownership."
-if ! runuser -u smdshare -- test -x "$mp"; then
- setfacl -m u:smdshare:--x "$mp"
+[[ ! -L $folder && $(stat -c %U "$folder") == homelabshare ]] || die "Existing Shared folder left untouched. Check ownership."
+if ! runuser -u homelabshare -- test -x "$mp"; then
+ setfacl -m u:homelabshare:--x "$mp"
 fi
-runuser -u smdshare -- bash -c 'p=$(mktemp "$1/.test.XXXXXXXX") && rm "$p"' _ "$folder"
+runuser -u homelabshare -- bash -c 'p=$(mktemp "$1/.test.XXXXXXXX") && rm "$p"' _ "$folder"
 echo "Choose the Samba password. Typing will be hidden."
-smbpasswd -a smdshare
+smbpasswd -a homelabshare
 tmp=$(mktemp)
 trap 'rm -f "$tmp"' EXIT
-sed '/^# BEGIN managed sharemydrive$/,/^# END managed sharemydrive$/d' "$cfg" > "$tmp"
-if grep -Eiq '^\s*\[sharemydrive\]' "$tmp"; then die "Share name already in use."; fi
+sed '/^# BEGIN managed homelab-drive$/,/^# END managed homelab-drive$/d' "$cfg" > "$tmp"
+if grep -Eiq '^\s*\[homelab-drive\]' "$tmp"; then die "Share name already in use."; fi
 cat >> "$tmp" <<CONF
 
-# BEGIN managed sharemydrive
-[sharemydrive]
+# BEGIN managed homelab-drive
+[homelab-drive]
     path = $folder
-    valid users = smdshare
+    valid users = homelabshare
     guest ok = no
     read only = $readonly_mode
     hosts allow = $net 127.0.0.1
@@ -76,10 +76,10 @@ cat >> "$tmp" <<CONF
     create mask = 0600
     directory mask = 0700
     wide links = no
-# END managed sharemydrive
+# END managed homelab-drive
 CONF
 testparm -s "$tmp" >/dev/null
-cp -a "$cfg" "$cfg.before-sharemydrive-$(date +%s)"
+cp -a "$cfg" "$cfg.before-homelab-drive-$(date +%s)"
 cat "$tmp" > "$cfg"
 systemctl enable --now smbd
 systemctl reload smbd
@@ -87,5 +87,5 @@ if command -v ufw >/dev/null && LC_ALL=C ufw status | grep -q '^Status: active';
  ufw allow in on "$iface" from "$net" to any port 445 proto tcp
 fi
 systemctl is-active smbd
-echo "Connect to smb://$addr/sharemydrive as smdshare"
-printf 'Windows: \\\\\\\\%s\\\\sharemydrive\n' "$addr"
+echo "Connect to smb://$addr/homelab-drive as homelabshare"
+printf 'Windows: \\\\\\\\%s\\\\homelab-drive\n' "$addr"
